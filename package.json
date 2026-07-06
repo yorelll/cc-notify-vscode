@@ -1,0 +1,64 @@
+{
+  "name": "cc-notify-vscode",
+  "displayName": "cc-notify for VS Code",
+  "description": "Receive Claude Code notifications as VS Code toasts. Supports cross-window and WeCom webhook notifications.",
+  "version": "1.0.0",
+  "publisher": "cc-notify",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "claude",
+    "claude-code",
+    "notify",
+    "notification"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "extensionKind": [
+    "ui",
+    "workspace"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "cc-notify-vscode.enable",
+        "title": "cc-notify: Enable Claude Code notification hooks"
+      },
+      {
+        "command": "cc-notify-vscode.disable",
+        "title": "cc-notify: Disable Claude Code notification hooks"
+      }
+    ],
+    "configuration": {
+      "title": "cc-notify-vscode",
+      "properties": {
+        "cc-notify-vscode.wecom.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable WeCom (Enterprise WeChat) webhook notifications"
+        },
+        "cc-notify-vscode.wecom.webhook": {
+          "type": "string",
+          "default": "",
+          "description": "WeCom webhook URL (required when enabled)"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./tsconfig.json",
+    "vscode:prepublish": "tsc -p ./tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.3.0"
+  }
+}
