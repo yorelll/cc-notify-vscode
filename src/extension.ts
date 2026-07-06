@@ -12,6 +12,20 @@ const SCRIPTS_DIR = path.join(os.homedir(), '.cc-notify-vscode', 'scripts');
 const CLAUDE_SETTINGS = path.join(os.homedir(), '.claude', 'settings.json');
 
 // ─── Helper: remove cc-notify-vscode hooks from settings ──
+// Only removes entries with "cc-notify-vscode" in the command,
+// preserving entries from the standalone cc-notify tool.
+
+function isVscodeEntry(entry: any): boolean {
+  if (!entry || !entry.hooks) return false;
+  const hooks = Array.isArray(entry.hooks) ? entry.hooks : [entry.hooks];
+  return hooks.some(
+    (h: any) =>
+      h &&
+      h.command &&
+      typeof h.command === 'string' &&
+      h.command.includes('cc-notify-vscode')
+  );
+}
 
 function removeOldHooks(settings: any): void {
   if (!settings.hooks || typeof settings.hooks !== 'object') return;
@@ -22,17 +36,7 @@ function removeOldHooks(settings: any): void {
       ? settings.hooks[event]
       : [settings.hooks[event]];
 
-    const filtered = entries.filter((entry: any) => {
-      if (!entry || !entry.hooks) return true;
-      const hooks = Array.isArray(entry.hooks) ? entry.hooks : [entry.hooks];
-      return !hooks.some(
-        (h: any) =>
-          h &&
-          h.command &&
-          typeof h.command === 'string' &&
-          (h.command.includes('cc-notify-vscode') || h.command.includes('cc-notify'))
-      );
-    });
+    const filtered = entries.filter((entry: any) => !isVscodeEntry(entry));
 
     if (filtered.length > 0) {
       settings.hooks[event] = filtered;
@@ -47,33 +51,17 @@ function removeOldHooks(settings: any): void {
 }
 
 // ─── Helper: inject hooks into settings.json ────────────
+// Appends the vscode entry to each event array, preserving
+// any existing entries (e.g. from the standalone cc-notify tool).
 
 function injectHooks(scriptPath: string, isWindows: boolean): void {
   const shellCmd = isWindows
     ? `powershell -NoProfile -ExecutionPolicy Bypass -File "${scriptPath}"`
     : `bash "${scriptPath}"`;
 
-  const newHooks: any = {
-    Stop: [
-      {
-        hooks: [
-          { type: 'command', command: `${shellCmd} --event stop`, timeout: 5 },
-        ],
-      },
-    ],
-    PermissionRequest: [
-      {
-        hooks: [
-          { type: 'command', command: `${shellCmd} --event permission`, timeout: 5 },
-        ],
-      },
-    ],
-    Notification: [
-      {
-        hooks: [
-          { type: 'command', command: `${shellCmd} --event notification`, timeout: 5 },
-        ],
-      },
+  const newEntry: any = {
+    hooks: [
+      { type: 'command', command: `${shellCmd} --event _placeholder_`, timeout: 5 },
     ],
   };
 
@@ -87,12 +75,22 @@ function injectHooks(scriptPath: string, isWindows: boolean): void {
   }
 
   if (typeof settings !== 'object' || settings === null) settings = {};
+
+  // Remove old vscode entries to avoid duplicates on re-enable
   removeOldHooks(settings);
 
   if (!settings.hooks) settings.hooks = {};
 
-  for (const [event, entries] of Object.entries(newHooks)) {
-    settings.hooks[event] = entries;
+  const events = ['Stop', 'PermissionRequest', 'Notification'] as const;
+  for (const event of events) {
+    newEntry.hooks[0].command = `${shellCmd} --event ${event.toLowerCase()}`;
+
+    const existing = Array.isArray(settings.hooks[event])
+      ? settings.hooks[event]
+      : [];
+
+    // Append our entry to whatever already exists (cc-notify entries, etc.)
+    settings.hooks[event] = [...existing, JSON.parse(JSON.stringify(newEntry))];
   }
 
   const dir = path.dirname(CLAUDE_SETTINGS);

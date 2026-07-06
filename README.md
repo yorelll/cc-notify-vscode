@@ -51,6 +51,19 @@ Claude Code 的任务生命周期事件（Stop、PermissionRequest、Notificatio
    }
    ```
 
+### 与 cc-notify（独立 CLI 工具）共存
+
+本插件可以和 [`cc-notify`](https://github.com/anthropics/claude-code-notify)（Windows Toast + 企业微信的独立 CLI 版本）**同时安装**，行为如下：
+
+| 操作 | 对 cc-notify 条目影响 | 对 cc-notify-vscode 条目影响 |
+|------|-----------------------|------------------------------|
+| `cc-notify-vscode.enable` | **保留** — 追加到事件数组 | 添加 / 更新 |
+| `cc-notify-vscode.disable` | **保留** — 只移除本插件条目 | 移除 |
+| `cc-notify install` / `config` | 添加 / 更新 | **可能被移除**（cc-notify 会匹配含 `cc-notify` 的所有命令） |
+| `cc-notify uninstall` | 移除 | **可能被移除**（同上） |
+
+**结论**：两者可以共存。如果同时启用，每个 Claude Code 事件会触发两条 hook（桌面 Toast + VS Code 通知）。建议只保留自己需要的通知渠道。如果先后安装，后安装的 cc-notify 版本会覆盖先安装的配置，需要重新 enable 被覆盖的一方。
+
 ### 卸载
 
 运行命令：
@@ -58,7 +71,7 @@ Claude Code 的任务生命周期事件（Stop、PermissionRequest、Notificatio
 cc-notify: Disable Claude Code notification hooks
 ```
 
-插件会从 `~/.claude/settings.json` 中移除所有 `cc-notify` 相关的 hook 配置。
+插件会从 `~/.claude/settings.json` 中移除本插件的 hook 配置，不影响 cc-notify（独立 CLI 工具）的配置。
 
 ## 通知类型
 
