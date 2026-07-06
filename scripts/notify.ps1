@@ -9,108 +9,45 @@ param(
     [switch]$Help
 )
 
-# ─── Paths (relative to this script's location inside the extension dir) ──
-$EXT_DIR = Split-Path -Parent $PSScriptRoot
-$NOTIFY_DIR = Join-Path $EXT_DIR "notifications"
-$DEBUG_LOG  = Join-Path $EXT_DIR "hook-debug.log"
-
-function Write-DebugLog {
-    param([string]$Message)
-    try {
-        $line = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff')] $Message"
-        Add-Content -Path $DEBUG_LOG -Value $line -ErrorAction SilentlyContinue
-    } catch {}
-}
-
-Write-DebugLog "=== notify.ps1 START ==="
-Write-DebugLog "EXT_DIR: $EXT_DIR"
-Write-DebugLog "NOTIFY_DIR: $NOTIFY_DIR"
-Write-DebugLog "Event param: '$Event'"
-Write-DebugLog "CommandLine: $($MyInvocation.Line)"
-
 if ($Help) {
     Write-Host "Usage: notify.ps1 [-Event stop|permission|notification]"
     exit 0
 }
 
-# Manual --event parsing (hook commands use --event format)
+# Manual --event parsing (hook commands use --event format which
+# PowerShell -File mode doesn't recognize as a named parameter)
 $i = 0
 while ($i -lt $args.Count) {
-    Write-DebugLog "args[$i]: '$($args[$i])'"
     if ($args[$i] -eq "--event" -and ($i + 1) -lt $args.Count) {
         $Event = $args[$i + 1]
-        Write-DebugLog "Parsed --event value: '$Event'"
         break
     }
     $i++
 }
 
+# Paths relative to this script's location inside the extension dir
+$NOTIFY_DIR = Join-Path (Split-Path -Parent $PSScriptRoot) "notifications"
+$null = New-Item -ItemType Directory -Path $NOTIFY_DIR -Force -ErrorAction SilentlyContinue
+
 # Read stdin (Claude Code hook payload)
 $stdinData = $null
 $inputText = ""
 
-# Try reading from PowerShell's $input automatic variable
-$inputCount = 0
-try { $inputCount = $input.Count } catch { $inputCount = -1 }
-Write-DebugLog "`$input.Count: $inputCount"
+try { $inputText = $input | Out-String } catch { }
 
-if ($input.Count -gt 0 -or $input -ne $null) {
-    try {
-        $inputText = $input | Out-String
-        Write-DebugLog "Read from `$input, length: $($inputText.Length)"
-    } catch {
-        Write-DebugLog "`$input read failed: $($_.Exception.Message)"
-    }
-}
-
-# Fall back to Console.In if $input was empty
 if ([string]::IsNullOrWhiteSpace($inputText)) {
-    Write-DebugLog "`$input empty, trying Console.In..."
-    $redirected = $false
-    try { $redirected = [Console]::IsInputRedirected } catch { }
-    Write-DebugLog "Console.IsInputRedirected: $redirected"
-
-    try {
-        $inputText = [Console]::In.ReadToEnd()
-        Write-DebugLog "Read from Console.In, length: $($inputText.Length)"
-    } catch {
-        Write-DebugLog "Console.In read failed: $($_.Exception.Message)"
-    }
+    try { $inputText = [Console]::In.ReadToEnd() } catch { }
 }
-
-Write-DebugLog "Total stdin length: $(if ($inputText) { $inputText.Length } else { 0 })"
 
 if (-not [string]::IsNullOrWhiteSpace($inputText)) {
-    Write-DebugLog "stdin preview: $($inputText.Substring(0, [Math]::Min(200, $inputText.Length)))"
-    try {
-        $stdinData = $inputText | ConvertFrom-Json -ErrorAction SilentlyContinue
-        if ($stdinData) {
-            Write-DebugLog "Parse success."
-            if ($stdinData.hook_event_name) {
-                Write-DebugLog "hook_event_name: '$($stdinData.hook_event_name)'"
-            }
-            if ($stdinData.tool_name) {
-                Write-DebugLog "tool_name: '$($stdinData.tool_name)'"
-            }
-            if ($stdinData.message) {
-                Write-DebugLog "message: '$($stdinData.message)'"
-            }
-        }
-    } catch {
-        Write-DebugLog "JSON parse failed: $($_.Exception.Message)"
-    }
-} else {
-    Write-DebugLog "No stdin received"
+    try { $stdinData = $inputText | ConvertFrom-Json -ErrorAction SilentlyContinue } catch { }
 }
 
-# Determine actual event from stdin payload
+# Determine actual event from stdin or argument
 $actualEvent = $Event
-
 if ($stdinData -and $stdinData.hook_event_name) {
     $actualEvent = $stdinData.hook_event_name
 }
-
-Write-DebugLog "actualEvent: '$actualEvent'"
 
 # Build message based on event type
 $message = ""
@@ -135,21 +72,10 @@ switch -Wildcard ($actualEvent) {
     default { $message = "Claude Code needs your attention" }
 }
 
-Write-DebugLog "message: '$message'"
-
-# Ensure notify directory exists
-try {
-    $null = New-Item -ItemType Directory -Path $NOTIFY_DIR -Force -ErrorAction SilentlyContinue
-} catch {
-    Write-DebugLog "Directory creation failed: $($_.Exception.Message)"
-}
-
-# Generate a unique filename
+# Write notification file
 $timestamp = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 $guid = [Guid]::NewGuid().ToString("N")
 $filename = Join-Path $NOTIFY_DIR "$timestamp-$guid.json"
-
-Write-DebugLog "Writing to: $filename"
 
 $notification = @{
     event     = $actualEvent
@@ -160,9 +86,6 @@ $notification = @{
 try {
     $encoding = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($filename, $notification, $encoding)
-    Write-DebugLog "File written successfully ($($notification.Length) bytes)"
 } catch {
-    Write-DebugLog "File write FAILED: $($_.Exception.Message)"
+    # Silently ignore write failures
 }
-
-Write-DebugLog "=== notify.ps1 END ==="
