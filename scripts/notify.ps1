@@ -9,8 +9,11 @@ param(
     [switch]$Help
 )
 
-# ─── Debug log ──────────────────────────────────────────
-$DEBUG_LOG = Join-Path $env:USERPROFILE ".cc-notify-vscode" "debug.log"
+# ─── Paths (relative to this script's location inside the extension dir) ──
+$EXT_DIR = Split-Path -Parent $PSScriptRoot
+$NOTIFY_DIR = Join-Path $EXT_DIR "notifications"
+$DEBUG_LOG  = Join-Path $EXT_DIR "hook-debug.log"
+
 function Write-DebugLog {
     param([string]$Message)
     try {
@@ -20,16 +23,17 @@ function Write-DebugLog {
 }
 
 Write-DebugLog "=== notify.ps1 START ==="
-Write-DebugLog "CommandLine: $($MyInvocation.Line)"
+Write-DebugLog "EXT_DIR: $EXT_DIR"
+Write-DebugLog "NOTIFY_DIR: $NOTIFY_DIR"
 Write-DebugLog "Event param: '$Event'"
+Write-DebugLog "CommandLine: $($MyInvocation.Line)"
 
 if ($Help) {
     Write-Host "Usage: notify.ps1 [-Event stop|permission|notification]"
     exit 0
 }
 
-# Manual --event parsing (hook commands use --event format which
-# PowerShell -File mode doesn't recognize as a named parameter)
+# Manual --event parsing (hook commands use --event format)
 $i = 0
 while ($i -lt $args.Count) {
     Write-DebugLog "args[$i]: '$($args[$i])'"
@@ -41,19 +45,14 @@ while ($i -lt $args.Count) {
     $i++
 }
 
-$NOTIFY_DIR = Join-Path $env:USERPROFILE ".cc-notify-vscode" "notifications"
-
 # Read stdin (Claude Code hook payload)
 $stdinData = $null
 $inputText = ""
 
-Write-DebugLog "USERPROFILE: '$env:USERPROFILE'"
-Write-DebugLog "NOTIFY_DIR: '$NOTIFY_DIR'"
-
 # Try reading from PowerShell's $input automatic variable
 $inputCount = 0
 try { $inputCount = $input.Count } catch { $inputCount = -1 }
-Write-DebugLog "\$input.Count: $inputCount"
+Write-DebugLog "`$input.Count: $inputCount"
 
 if ($input.Count -gt 0 -or $input -ne $null) {
     try {
@@ -82,11 +81,11 @@ if ([string]::IsNullOrWhiteSpace($inputText)) {
 Write-DebugLog "Total stdin length: $(if ($inputText) { $inputText.Length } else { 0 })"
 
 if (-not [string]::IsNullOrWhiteSpace($inputText)) {
-    Write-DebugLog "stdin content (first 200 chars): $($inputText.Substring(0, [Math]::Min(200, $inputText.Length)))"
+    Write-DebugLog "stdin preview: $($inputText.Substring(0, [Math]::Min(200, $inputText.Length)))"
     try {
         $stdinData = $inputText | ConvertFrom-Json -ErrorAction SilentlyContinue
         if ($stdinData) {
-            Write-DebugLog "Parse success. Keys: $(($stdinData | Get-Member -MemberType NoteProperty).Name -join ', ')"
+            Write-DebugLog "Parse success."
             if ($stdinData.hook_event_name) {
                 Write-DebugLog "hook_event_name: '$($stdinData.hook_event_name)'"
             }
@@ -116,18 +115,10 @@ Write-DebugLog "actualEvent: '$actualEvent'"
 # Build message based on event type
 $message = ""
 switch -Wildcard ($actualEvent) {
-    "stop" {
-        $message = "Task completed, waiting for your input"
-    }
-    "permission" {
-        $message = "Approval needed"
-    }
-    "notification" {
-        $message = "Claude Code needs your attention"
-    }
-    "Stop" {
-        $message = "Task completed, waiting for your input"
-    }
+    "stop"              { $message = "Task completed, waiting for your input" }
+    "permission"        { $message = "Approval needed" }
+    "notification"      { $message = "Claude Code needs your attention" }
+    "Stop"              { $message = "Task completed, waiting for your input" }
     "PermissionRequest" {
         $toolName = if ($stdinData -and $stdinData.tool_name) { $stdinData.tool_name } else { "action" }
         $message = "Approval needed: $toolName"
@@ -141,9 +132,7 @@ switch -Wildcard ($actualEvent) {
             $message = "Claude Code notification"
         }
     }
-    default {
-        $message = "Claude Code needs your attention"
-    }
+    default { $message = "Claude Code needs your attention" }
 }
 
 Write-DebugLog "message: '$message'"
@@ -151,7 +140,6 @@ Write-DebugLog "message: '$message'"
 # Ensure notify directory exists
 try {
     $null = New-Item -ItemType Directory -Path $NOTIFY_DIR -Force -ErrorAction SilentlyContinue
-    Write-DebugLog "Directory ensured"
 } catch {
     Write-DebugLog "Directory creation failed: $($_.Exception.Message)"
 }
@@ -163,7 +151,6 @@ $filename = Join-Path $NOTIFY_DIR "$timestamp-$guid.json"
 
 Write-DebugLog "Writing to: $filename"
 
-# Write notification file
 $notification = @{
     event     = $actualEvent
     message   = $message

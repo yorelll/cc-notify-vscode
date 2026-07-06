@@ -5,14 +5,14 @@ import * as os from 'os';
 import * as https from 'https';
 import * as http from 'http';
 
-// ─── Paths ──────────────────────────────────────────────
+// ─── Paths (resolved in activate from context.extensionPath) ──
 
-const NOTIFY_DIR = path.join(os.homedir(), '.cc-notify-vscode', 'notifications');
-const SCRIPTS_DIR = path.join(os.homedir(), '.cc-notify-vscode', 'scripts');
-const CLAUDE_SETTINGS = path.join(os.homedir(), '.claude', 'settings.json');
-const DEBUG_FILE = path.join(os.homedir(), '.cc-notify-vscode', 'extension-debug.log');
+let NOTIFY_DIR = '';
+let SCRIPTS_DIR = '';
+let CLAUDE_SETTINGS = '';
+let EXT_DEBUG_FILE = '';
 
-// ─── Debug logging ──────────────────────────────────────
+// ─── Output channel ────────────────────────────────────
 
 let _output: vscode.OutputChannel | undefined;
 
@@ -20,15 +20,13 @@ function log(msg: string) {
   const time = new Date().toISOString().replace('T', ' ').substring(0, 23);
   const line = `[${time}] ${msg}`;
 
-  // OutputChannel (visible in VS Code: View → Output → cc-notify-vscode)
   if (!_output) {
     _output = vscode.window.createOutputChannel('cc-notify-vscode');
   }
   _output.appendLine(line);
 
-  // Also write to debug file (accessible even if VS Code dev tools aren't open)
   try {
-    fs.appendFileSync(DEBUG_FILE, line + '\n', 'utf-8');
+    fs.appendFileSync(EXT_DEBUG_FILE, line + '\n', 'utf-8');
   } catch { /* */ }
 }
 
@@ -174,7 +172,7 @@ function handleNotificationFile(filePath: string): void {
     fs.renameSync(filePath, lockPath);
     log(`Renamed to lock: ${lockPath}`);
   } catch (err: any) {
-    log(`Rename failed (another instance?): ${err.code} - ${err.message}`);
+    log(`Rename failed: ${err.code} - ${err.message}`);
     return;
   }
 
@@ -223,7 +221,6 @@ function startWatcher(context: vscode.ExtensionContext): void {
     log(`readdir error: ${err.message}`);
   }
 
-  // Always use polling alongside fs.watch for reliability
   let watcher: fs.FSWatcher | undefined;
 
   try {
@@ -268,17 +265,24 @@ function startWatcher(context: vscode.ExtensionContext): void {
 // ─── Extension entrypoint ───────────────────────────────
 
 export function activate(context: vscode.ExtensionContext) {
-  // Write an activation marker file
+  // Resolve all paths relative to extension install directory
+  const extPath = context.extensionPath;
+  NOTIFY_DIR = path.join(extPath, 'notifications');
+  SCRIPTS_DIR = path.join(extPath, 'scripts');
+  CLAUDE_SETTINGS = path.join(os.homedir(), '.claude', 'settings.json');
+  EXT_DEBUG_FILE = path.join(extPath, 'extension-debug.log');
+
+  // Write activation marker
   try {
     fs.writeFileSync(
-      path.join(os.homedir(), '.cc-notify-vscode', 'extension-activated.marker'),
+      path.join(extPath, 'extension-activated.marker'),
       `Activated at ${new Date().toISOString()}`,
       'utf-8'
     );
   } catch { /* */ }
 
   log('========== EXTENSION ACTIVATED ==========');
-  log(`Extension path: ${context.extensionPath}`);
+  log(`Extension path: ${extPath}`);
   log(`NOTIFY_DIR: ${NOTIFY_DIR}`);
   log(`NOTIFY_DIR exists: ${fs.existsSync(NOTIFY_DIR)}`);
 
@@ -287,26 +291,18 @@ export function activate(context: vscode.ExtensionContext) {
   const enableCmd = vscode.commands.registerCommand('cc-notify-vscode.enable', () => {
     log('enable command invoked');
     const isWin = os.platform() === 'win32';
-    const extScriptsDir = path.join(context.extensionPath, 'scripts');
     const scriptName = isWin ? 'notify.ps1' : 'notify.sh';
-    const src = path.join(extScriptsDir, scriptName);
-    const dst = path.join(SCRIPTS_DIR, scriptName);
+    const scriptPath = path.join(SCRIPTS_DIR, scriptName);
 
-    log(`Source script: ${src} (exists: ${fs.existsSync(src)})`);
-    log(`Dest script: ${dst}`);
+    log(`Script path: ${scriptPath} (exists: ${fs.existsSync(scriptPath)})`);
 
-    fs.mkdirSync(SCRIPTS_DIR, { recursive: true });
-
-    if (fs.existsSync(src)) {
-      try { fs.unlinkSync(dst); } catch { /* */ }
-      fs.copyFileSync(src, dst);
-      try { fs.chmodSync(dst, 0o755); } catch { /* */ }
-      log(`Script copied to ${dst}`);
-    } else {
-      log(`ERROR: Source script not found: ${src}`);
+    if (!fs.existsSync(scriptPath)) {
+      log(`ERROR: Script not found at ${scriptPath}`);
+      vscode.window.showErrorMessage('cc-notify-vscode: Script not found in extension directory.');
+      return;
     }
 
-    injectHooks(dst, isWin);
+    injectHooks(scriptPath, isWin);
     vscode.window.showInformationMessage(
       'cc-notify-vscode: Hooks installed. Claude Code notifications will now appear in VS Code.',
     );
@@ -327,6 +323,8 @@ export function activate(context: vscode.ExtensionContext) {
 }
 
 export function deactivate() {
+  // Note: deactivate() is called on VS Code shutdown AND extension uninstall.
+  // We do NOT remove hooks here because that would break across restarts.
   if (_output) {
     _output.appendLine('Extension deactivated');
   }

@@ -3,7 +3,8 @@
 # Writes a notification file for the VS Code extension to pick up.
 set -euo pipefail
 
-NOTIFY_DIR="$HOME/.cc-notify-vscode/notifications"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+NOTIFY_DIR="$(dirname "$SCRIPT_DIR")/notifications"
 
 # Parse --event argument
 event=""

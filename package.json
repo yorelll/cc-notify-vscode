@@ -21,6 +21,7 @@
     "onStartupFinished"
   ],
   "main": "./out/extension.js",
+  "icon": "media/cc-notify-icon.png",
   "extensionKind": [
     "ui",
     "workspace"
