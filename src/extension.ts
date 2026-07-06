@@ -186,8 +186,8 @@ function startWatcher(context: vscode.ExtensionContext): void {
     // ignore
   }
 
-  // Try fs.watch first; fall back to polling on failure
-  let pollingTimer: ReturnType<typeof setInterval> | undefined;
+  // Always use polling alongside fs.watch for reliability.
+  // fs.watch on Windows can miss events; polling catches leftovers.
   let watcher: fs.FSWatcher | undefined;
 
   try {
@@ -196,25 +196,26 @@ function startWatcher(context: vscode.ExtensionContext): void {
       handleNotificationFile(path.join(NOTIFY_DIR, filename));
     });
   } catch {
-    // fs.watch unavailable (NFS, Docker, etc.) — use polling
-    pollingTimer = setInterval(() => {
-      try {
-        const files = fs.readdirSync(NOTIFY_DIR);
-        for (const file of files) {
-          if (file.endsWith('.json')) {
-            handleNotificationFile(path.join(NOTIFY_DIR, file));
-          }
-        }
-      } catch {
-        // ignore
-      }
-    }, 1500);
+    // fs.watch unavailable — continue with polling only
   }
+
+  const pollingTimer = setInterval(() => {
+    try {
+      const files = fs.readdirSync(NOTIFY_DIR);
+      for (const file of files) {
+        if (file.endsWith('.json')) {
+          handleNotificationFile(path.join(NOTIFY_DIR, file));
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, 1000);
 
   context.subscriptions.push({
     dispose: () => {
       if (watcher) watcher.close();
-      if (pollingTimer) clearInterval(pollingTimer);
+      clearInterval(pollingTimer);
     },
   });
 }
